@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Artmann.Wfc/Artmann.Wfc.csproj" />
+  <Project Path="tests/Artmann.Wfc.Tests/Artmann.Wfc.Tests.csproj" />
+</Solution>
