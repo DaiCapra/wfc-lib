@@ -112,6 +112,112 @@ public class WfcSolverTests
         Assert.That(seen, Is.EqualTo(3));
     }
 
+    [Test]
+    public void A_Cell_With_Only_Limited_Tiles_Left_Counts_Before_It_Is_Down_To_One()
+    {
+        var model = new WfcModel();
+        for (var tile = 0; tile < 4; tile++)
+        {
+            model.AddTile();
+        }
+
+        model.Limit(2, 1, 2, 3);
+        var problem = new WfcProblem(model, new Grid2D(22, 1));
+        for (var cell = 0; cell < 22; cell++)
+        {
+            foreach (var tile in cell < 2 ? new[] { 0 } : new[] { 2, 3 })
+            {
+                problem.Ban(cell, tile);
+            }
+        }
+
+        for (ulong seed = 0; seed < 50; seed++)
+        {
+            Assert.That(WfcSolver.TrySolve(problem, seed, out var tiles), Is.True, $"seed {seed}");
+            Assert.That(tiles.Count(t => t != 0), Is.EqualTo(2));
+        }
+    }
+
+    [Test]
+    public void Many_Limits_That_Fill_One_After_Another_Do_Not_Overflow_The_Stack()
+    {
+        // Each cell holds its own tile or the next cell's, so reaching one limit forces the next.
+        const int Count = 4000;
+        var model = new WfcModel();
+        for (var tile = 0; tile <= Count; tile++)
+        {
+            model.AddTile();
+        }
+
+        for (var tile = 1; tile < Count; tile++)
+        {
+            model.Limit(1, tile);
+        }
+
+        var problem = new WfcProblem(model, new Grid2D(1, Count));
+        for (var cell = 0; cell < Count; cell++)
+        {
+            for (var tile = 0; tile <= Count; tile++)
+            {
+                if (tile != cell && tile != cell + 1)
+                {
+                    problem.Ban(cell, tile);
+                }
+            }
+        }
+
+        problem.Fix(0, 1);
+
+        Assert.That(WfcSolver.TrySolve(problem, 1, out var tiles), Is.True);
+        Assert.That(tiles, Is.EqualTo(Enumerable.Range(1, Count)));
+    }
+
+    [Test]
+    public void Weights_That_Would_Overflow_Are_Refused()
+    {
+        var model = new WfcModel();
+        model.AddTile(int.MaxValue - 1);
+        model.AddTile(1);
+
+        Assert.That(() => model.AddTile(1), Throws.InstanceOf<ArgumentOutOfRangeException>());
+        Assert.That(model.TileCount, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void Wrong_Numbers_Are_Refused()
+    {
+        var model = Three();
+        var grid = new Grid2D(2, 2);
+        var problem = new WfcProblem(model, grid);
+
+        Assert.That(() => model.Only(0, Grid2D.East, 99), Throws.InstanceOf<ArgumentOutOfRangeException>());
+        Assert.That(() => problem.Fix(4, 0), Throws.InstanceOf<ArgumentOutOfRangeException>());
+        Assert.That(() => problem.Ban(-1, 0), Throws.InstanceOf<ArgumentOutOfRangeException>());
+        Assert.That(() => problem.Ban(0, 3), Throws.InstanceOf<ArgumentOutOfRangeException>());
+        Assert.That(() => grid.Cell(2, 0), Throws.InstanceOf<ArgumentOutOfRangeException>());
+        Assert.That(() => new Grid2D(65536, 65536), Throws.InstanceOf<OverflowException>());
+    }
+
+    [Test]
+    public void A_Rule_For_A_Direction_The_Topology_Lacks_Is_Refused()
+    {
+        var model = Three();
+        model.Forbid(0, 4, 1);
+
+        Assert.That(() => WfcSolver.TrySolve(new WfcProblem(model, new Grid2D(2, 2)), 1, out _),
+            Throws.InvalidOperationException);
+    }
+
+    [Test]
+    public void A_Tile_Added_After_A_Problem_Is_Refused()
+    {
+        var model = Three();
+        var problem = new WfcProblem(model, new Grid2D(2, 2));
+        model.AddTile();
+
+        Assert.That(() => WfcSolver.TrySolve(problem, 1, out _), Throws.InvalidOperationException);
+    }
+
     private static WfcModel Three()
     {
         var model = new WfcModel();

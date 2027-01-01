@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace Artmann.Wfc;
 
 /// <summary>
@@ -10,10 +12,12 @@ public static class WfcSolver
     /// <summary>On success <paramref name="tiles"/> holds each cell's tile, else it is empty.</summary>
     public static bool TrySolve(WfcProblem problem, ulong seed, out int[] tiles, int attempts = 10)
     {
+        problem.CheckModel();
+        var rules = new WfcRules(problem);
         var random = new WfcRandom(seed);
         for (var attempt = 0; attempt < attempts; attempt++)
         {
-            var run = new Run(problem);
+            var run = new Run(problem, rules);
             if (run.Fill(ref random, out tiles) && (problem.Accept?.Invoke(tiles) ?? true))
             {
                 return true;
@@ -29,26 +33,41 @@ public static class WfcSolver
     {
         private readonly WfcModel _model;
         private readonly ITopology _topology;
-        private readonly int _tileCount;
-        private readonly bool[] _possible;
+        private readonly WfcRules _rules;
+        private readonly int _words;
+        private readonly ulong[] _possible;
         private readonly int[] _left;
         private readonly Queue<int> _changed = new();
         private readonly bool[] _queued;
+        private readonly ulong[] _union;
 
-        // Per limit: how many cells are down to its tiles alone.
+        // The cells by how many tiles they have left: a bit per cell for each number, and how many bits are set.
+        private readonly ulong[] _buckets;
+        private readonly int[] _bucketSizes;
+        private readonly int _cellWords;
+
+        // Per limit and cell: how many of the cell's tiles are outside the limit. At none the cell counts against it.
+        private readonly int[] _outside;
         private readonly int[] _used;
-        private readonly bool[,] _counted;
 
-        public Run(WfcProblem problem)
+        // Limits reached, whose tiles are still to be banned from the other cells.
+        private readonly Queue<int> _reached = new();
+
+        public Run(WfcProblem problem, WfcRules rules)
         {
             _model = problem.Model;
             _topology = problem.Topology;
-            _tileCount = _model.TileCount;
+            _rules = rules;
+            _words = rules.Words;
             _possible = problem.CopyDomains();
             _left = new int[_topology.CellCount];
             _queued = new bool[_topology.CellCount];
-            _used = new int[_model.Limits.Count];
-            _counted = new bool[_model.Limits.Count, _topology.CellCount];
+            _union = new ulong[_words];
+            _cellWords = (_topology.CellCount + 63) / 64;
+            _buckets = new ulong[checked((rules.TileCount + 1) * _cellWords)];
+            _bucketSizes = new int[rules.TileCount + 1];
+            _used = new int[rules.InLimit.Length];
+            _outside = new int[checked(_used.Length * _topology.CellCount)];
         }
 
         public bool Fill(ref WfcRandom random, out int[] tiles)
@@ -59,7 +78,6 @@ public static class WfcSolver
                 return false;
             }
 
-            var open = new List<int>();
             while (true)
             {
                 if (!Propagate())
@@ -67,30 +85,18 @@ public static class WfcSolver
                     return false;
                 }
 
-                var fewest = int.MaxValue;
-                open.Clear();
-                for (var cell = 0; cell < _left.Length; cell++)
+                var fewest = 2;
+                while (fewest < _bucketSizes.Length && _bucketSizes[fewest] == 0)
                 {
-                    if (_left[cell] < 2 || _left[cell] > fewest)
-                    {
-                        continue;
-                    }
-
-                    if (_left[cell] < fewest)
-                    {
-                        fewest = _left[cell];
-                        open.Clear();
-                    }
-
-                    open.Add(cell);
+                    fewest++;
                 }
 
-                if (open.Count == 0)
+                if (fewest >= _bucketSizes.Length)
                 {
                     break;
                 }
 
-                if (!Collapse(open[random.Next(open.Count)], ref random))
+                if (!Collapse(CellAt(fewest, random.Next(_bucketSizes[fewest])), ref random))
                 {
                     return false;
                 }
@@ -109,28 +115,43 @@ public static class WfcSolver
         {
             for (var cell = 0; cell < _left.Length; cell++)
             {
-                for (var tile = 0; tile < _tileCount; tile++)
+                for (var word = 0; word < _words; word++)
                 {
-                    _left[cell] += _possible[cell * _tileCount + tile] ? 1 : 0;
+                    _left[cell] += BitOperations.PopCount(_possible[cell * _words + word]);
                 }
 
+                if (_left[cell] == 0)
+                {
+                    return false;
+                }
+
+                AddToBucket(cell);
                 Enqueue(cell);
             }
 
-            // A limit of none bans its tiles before any cell holds one.
             for (var limit = 0; limit < _used.Length; limit++)
             {
-                if (_model.Limits[limit].Max == 0 && !BanElsewhere(limit))
+                var max = _model.Limits[limit].Max;
+                for (var cell = 0; cell < _left.Length; cell++)
+                {
+                    var outside = _left[cell];
+                    foreach (var tile in _model.Limits[limit].Tiles)
+                    {
+                        outside -= Has(cell, tile) ? 1 : 0;
+                    }
+
+                    _outside[limit * _left.Length + cell] = outside;
+                    _used[limit] += outside == 0 ? 1 : 0;
+                }
+
+                if (_used[limit] > max)
                 {
                     return false;
                 }
-            }
 
-            for (var cell = 0; cell < _left.Length; cell++)
-            {
-                if (_left[cell] == 0 || (_left[cell] == 1 && !Settle(cell)))
+                if (_used[limit] == max)
                 {
-                    return false;
+                    _reached.Enqueue(limit);
                 }
             }
 
@@ -140,32 +161,32 @@ public static class WfcSolver
         private bool Collapse(int cell, ref WfcRandom random)
         {
             var total = 0;
-            for (var tile = 0; tile < _tileCount; tile++)
+            for (var tile = 0; tile < _rules.TileCount; tile++)
             {
-                total += _possible[cell * _tileCount + tile] ? _model.Weight(tile) : 0;
+                total += Has(cell, tile) ? _rules.Weights[tile] : 0;
             }
 
             // Only weightless tiles left: any of them.
             var isEven = total == 0;
             var pick = random.Next(isEven ? _left[cell] : total);
             var chosen = -1;
-            for (var tile = 0; tile < _tileCount && chosen < 0; tile++)
+            for (var tile = 0; tile < _rules.TileCount && chosen < 0; tile++)
             {
-                if (!_possible[cell * _tileCount + tile])
+                if (!Has(cell, tile))
                 {
                     continue;
                 }
 
-                pick -= isEven ? 1 : _model.Weight(tile);
+                pick -= isEven ? 1 : _rules.Weights[tile];
                 if (pick < 0)
                 {
                     chosen = tile;
                 }
             }
 
-            for (var tile = 0; tile < _tileCount; tile++)
+            for (var tile = 0; tile < _rules.TileCount; tile++)
             {
-                if (tile != chosen && _possible[cell * _tileCount + tile] && !Remove(cell, tile))
+                if (tile != chosen && Has(cell, tile) && !Remove(cell, tile))
                 {
                     return false;
                 }
@@ -176,29 +197,32 @@ public static class WfcSolver
 
         private bool Remove(int cell, int tile)
         {
-            _possible[cell * _tileCount + tile] = false;
+            _possible[cell * _words + tile / 64] &= ~(1UL << tile);
+            RemoveFromBucket(cell);
             _left[cell]--;
+            AddToBucket(cell);
             Enqueue(cell);
-            return _left[cell] > 0 && (_left[cell] > 1 || Settle(cell));
-        }
+            if (_left[cell] == 0)
+            {
+                return false;
+            }
 
-        // A cell down to one tile counts against that tile's limits.
-        private bool Settle(int cell)
-        {
-            var tile = Only(cell);
             for (var limit = 0; limit < _used.Length; limit++)
             {
-                var (max, tiles) = _model.Limits[limit];
-                if (_counted[limit, cell] || Array.IndexOf(tiles, tile) < 0)
+                if (_rules.InLimit[limit][tile] || --_outside[limit * _left.Length + cell] > 0)
                 {
                     continue;
                 }
 
-                _counted[limit, cell] = true;
-                _used[limit]++;
-                if (_used[limit] > max || (_used[limit] == max && !BanElsewhere(limit)))
+                var max = _model.Limits[limit].Max;
+                if (++_used[limit] > max)
                 {
                     return false;
+                }
+
+                if (_used[limit] == max)
+                {
+                    _reached.Enqueue(limit);
                 }
             }
 
@@ -212,8 +236,7 @@ public static class WfcSolver
             {
                 for (var cell = 0; cell < _left.Length; cell++)
                 {
-                    // A cell already down to this tile is counted when its turn comes, and breaks the limit then.
-                    var isOpen = !_counted[limit, cell] && _left[cell] > 1 && _possible[cell * _tileCount + tile];
+                    var isOpen = _outside[limit * _left.Length + cell] > 0 && Has(cell, tile);
                     if (isOpen && !Remove(cell, tile))
                     {
                         return false;
@@ -226,25 +249,58 @@ public static class WfcSolver
 
         private bool Propagate()
         {
-            while (_changed.Count > 0)
+            while (true)
             {
-                var cell = _changed.Dequeue();
-                _queued[cell] = false;
-                for (var direction = 0; direction < _topology.DirectionCount; direction++)
+                if (_reached.TryDequeue(out var limit))
                 {
-                    var next = _topology.Neighbour(cell, direction);
-                    if (next < 0)
+                    if (!BanElsewhere(limit))
                     {
-                        continue;
+                        return false;
                     }
 
-                    for (var tile = 0; tile < _tileCount; tile++)
+                    continue;
+                }
+
+                if (!_changed.TryDequeue(out var cell))
+                {
+                    return true;
+                }
+
+                _queued[cell] = false;
+                for (var direction = 0; direction < _rules.Directions; direction++)
+                {
+                    var next = _topology.Neighbour(cell, direction);
+                    if (next >= 0 && !Narrow(cell, direction, next))
                     {
-                        if (_possible[next * _tileCount + tile] && !HasSupport(cell, direction, tile)
-                            && !Remove(next, tile))
-                        {
-                            return false;
-                        }
+                        return false;
+                    }
+                }
+            }
+        }
+
+        // Takes from the neighbour every tile that no tile left in the cell allows beside it.
+        private bool Narrow(int cell, int direction, int next)
+        {
+            Array.Clear(_union);
+            for (var word = 0; word < _words; word++)
+            {
+                for (var bits = _possible[cell * _words + word]; bits != 0; bits &= bits - 1)
+                {
+                    var offset = _rules.Offset(direction, word * 64 + BitOperations.TrailingZeroCount(bits));
+                    for (var i = 0; i < _words; i++)
+                    {
+                        _union[i] |= _rules.Allowed[offset + i];
+                    }
+                }
+            }
+
+            for (var word = 0; word < _words; word++)
+            {
+                for (var bits = _possible[next * _words + word] & ~_union[word]; bits != 0; bits &= bits - 1)
+                {
+                    if (!Remove(next, word * 64 + BitOperations.TrailingZeroCount(bits)))
+                    {
+                        return false;
                     }
                 }
             }
@@ -252,18 +308,37 @@ public static class WfcSolver
             return true;
         }
 
-        // Whether some tile left in the cell allows this one beside it.
-        private bool HasSupport(int cell, int direction, int tile)
+        private bool Has(int cell, int tile) => (_possible[cell * _words + tile / 64] & (1UL << tile)) != 0;
+
+        private void AddToBucket(int cell)
         {
-            for (var own = 0; own < _tileCount; own++)
+            _buckets[_left[cell] * _cellWords + cell / 64] |= 1UL << cell;
+            _bucketSizes[_left[cell]]++;
+        }
+
+        private void RemoveFromBucket(int cell)
+        {
+            _buckets[_left[cell] * _cellWords + cell / 64] &= ~(1UL << cell);
+            _bucketSizes[_left[cell]]--;
+        }
+
+        // The bucket's cell at this place, counting from the lowest.
+        private int CellAt(int bucket, int place)
+        {
+            var word = 0;
+            var bits = _buckets[bucket * _cellWords];
+            while (place >= BitOperations.PopCount(bits))
             {
-                if (_possible[cell * _tileCount + own] && _model.Allows(own, direction, tile))
-                {
-                    return true;
-                }
+                place -= BitOperations.PopCount(bits);
+                bits = _buckets[bucket * _cellWords + ++word];
             }
 
-            return false;
+            for (; place > 0; place--)
+            {
+                bits &= bits - 1;
+            }
+
+            return word * 64 + BitOperations.TrailingZeroCount(bits);
         }
 
         private void Enqueue(int cell)
@@ -277,13 +352,13 @@ public static class WfcSolver
 
         private int Only(int cell)
         {
-            var tile = 0;
-            while (!_possible[cell * _tileCount + tile])
+            var word = 0;
+            while (_possible[cell * _words + word] == 0)
             {
-                tile++;
+                word++;
             }
 
-            return tile;
+            return word * 64 + BitOperations.TrailingZeroCount(_possible[cell * _words + word]);
         }
     }
 }

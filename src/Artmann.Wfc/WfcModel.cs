@@ -9,10 +9,14 @@ public sealed class WfcModel
     private readonly List<int> _weights = new();
     private readonly HashSet<(int Tile, int Direction, int Other)> _forbidden = new();
     private readonly List<(int Max, int[] Tiles)> _limits = new();
+    private int _totalWeight;
 
     public int TileCount => _weights.Count;
 
     internal IReadOnlyList<(int Max, int[] Tiles)> Limits => _limits;
+
+    // The highest direction a rule names: a topology must have it.
+    internal int LastDirection { get; private set; } = -1;
 
     /// <summary>
     /// How often the tile is picked, against the others. A tile of weight 0 is never picked over another, only
@@ -21,6 +25,9 @@ public sealed class WfcModel
     public int AddTile(int weight = 1)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(weight);
+        // Picking adds up the weights a cell has left.
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(weight, int.MaxValue - _totalWeight);
+        _totalWeight += weight;
         _weights.Add(weight);
         return _weights.Count - 1;
     }
@@ -34,6 +41,8 @@ public sealed class WfcModel
         Check(tile);
         Check(other);
         ArgumentOutOfRangeException.ThrowIfNegative(direction);
+        // The opposite direction too.
+        LastDirection = Math.Max(LastDirection, direction | 1);
         _forbidden.Add((tile, direction, other));
         _forbidden.Add((other, direction ^ 1, tile));
     }
@@ -44,6 +53,13 @@ public sealed class WfcModel
     /// </summary>
     public void Only(int tile, int direction, params int[] allowed)
     {
+        Check(tile);
+        ArgumentOutOfRangeException.ThrowIfNegative(direction);
+        foreach (var other in allowed)
+        {
+            Check(other);
+        }
+
         for (var other = 0; other < TileCount; other++)
         {
             if (!allowed.Contains(other))

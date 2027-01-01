@@ -14,14 +14,22 @@ public sealed class Grid2D : ITopology
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         Width = width;
         Height = height;
+        CellCount = checked(width * height);
     }
 
     public int Width { get; }
     public int Height { get; }
-    public int CellCount => Width * Height;
+    public int CellCount { get; }
     public int DirectionCount => 4;
 
-    public int Cell(int x, int y) => y * Width + x;
+    public int Cell(int x, int y)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(x);
+        ArgumentOutOfRangeException.ThrowIfNegative(y);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(x, Width);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, Height);
+        return y * Width + x;
+    }
 
     public (int X, int Y) Position(int cell) => (cell % Width, cell / Width);
 
