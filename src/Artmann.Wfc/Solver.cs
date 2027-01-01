@@ -7,14 +7,14 @@ namespace Artmann.Wfc;
 /// starts over with new numbers when a cell is left with none. Integers only, so a seed gives the same filling
 /// everywhere.
 /// </summary>
-public static class WfcSolver
+public static class Solver
 {
     /// <summary>On success <paramref name="tiles"/> holds each cell's tile, else it is empty.</summary>
-    public static bool TrySolve(WfcProblem problem, ulong seed, out int[] tiles, int attempts = 10)
+    public static bool TrySolve(Problem problem, ulong seed, out int[] tiles, int attempts = 10)
     {
         problem.CheckModel();
-        var rules = new WfcRules(problem);
-        var random = new WfcRandom(seed);
+        var rules = new CompiledRules(problem);
+        var random = new SeededRandom(seed);
         for (var attempt = 0; attempt < attempts; attempt++)
         {
             var run = new Run(problem, rules);
@@ -31,9 +31,9 @@ public static class WfcSolver
     // One attempt's domains and what is still to be passed on from them.
     private sealed class Run
     {
-        private readonly WfcModel _model;
+        private readonly Model _model;
         private readonly ITopology _topology;
-        private readonly WfcRules _rules;
+        private readonly CompiledRules _rules;
         private readonly int _words;
         private readonly ulong[] _possible;
         private readonly int[] _left;
@@ -53,7 +53,7 @@ public static class WfcSolver
         // Limits reached, whose tiles are still to be banned from the other cells.
         private readonly Queue<int> _reached = new();
 
-        public Run(WfcProblem problem, WfcRules rules)
+        public Run(Problem problem, CompiledRules rules)
         {
             _model = problem.Model;
             _topology = problem.Topology;
@@ -70,7 +70,7 @@ public static class WfcSolver
             _outside = new int[checked(_used.Length * _topology.CellCount)];
         }
 
-        public bool Fill(ref WfcRandom random, out int[] tiles)
+        public bool Fill(ref SeededRandom random, out int[] tiles)
         {
             tiles = [];
             if (!Start())
@@ -158,7 +158,7 @@ public static class WfcSolver
             return true;
         }
 
-        private bool Collapse(int cell, ref WfcRandom random)
+        private bool Collapse(int cell, ref SeededRandom random)
         {
             var total = 0;
             for (var tile = 0; tile < _rules.TileCount; tile++)

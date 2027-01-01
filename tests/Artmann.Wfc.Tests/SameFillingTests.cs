@@ -11,7 +11,7 @@ public class SameFillingTests
     public void A_Seed_Still_Gives_Its_Filling(int tiles, int size, ulong seed, ulong expected)
     {
         // Neighbouring tiles differ by two at most, and every tile has its own weight.
-        var model = new WfcModel();
+        var model = new Model();
         for (var tile = 0; tile < tiles; tile++)
         {
             model.AddTile(1 + tile % 5);
@@ -25,10 +25,10 @@ public class SameFillingTests
             }
         }
 
-        var problem = new WfcProblem(model, new Grid2D(size, size));
+        var problem = new Problem(model, new Grid2D(size, size));
         problem.Fix(0, 0);
 
-        Assert.That(WfcSolver.TrySolve(problem, seed, out var filling), Is.True);
+        Assert.That(Solver.TrySolve(problem, seed, out var filling), Is.True);
 
         var hash = filling.Aggregate(14695981039346656037UL, (h, t) => (h ^ (ulong)t) * 1099511628211UL);
         Assert.That(hash, Is.EqualTo(expected));

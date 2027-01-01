@@ -1,9 +1,9 @@
 namespace Artmann.Wfc;
 
 // A model's rules laid out for one solve: bits instead of lookups.
-internal sealed class WfcRules
+internal sealed class CompiledRules
 {
-    public WfcRules(WfcProblem problem)
+    public CompiledRules(Problem problem)
     {
         var model = problem.Model;
         TileCount = problem.TileCount;

@@ -1,7 +1,7 @@
 namespace Artmann.Wfc;
 
 // SplitMix64: the same seed draws the same numbers on every runtime, which System.Random doesn't promise.
-internal struct WfcRandom(ulong seed)
+internal struct SeededRandom(ulong seed)
 {
     private ulong _state = seed;
 

@@ -4,7 +4,7 @@ namespace Artmann.Wfc;
 /// The tiles and the rules between them, shared by any number of problems. A tile is the number
 /// <see cref="AddTile"/> gave it. Every tile may stand beside every other until a rule says otherwise.
 /// </summary>
-public sealed class WfcModel
+public sealed class Model
 {
     private readonly List<int> _weights = new();
     private readonly HashSet<(int Tile, int Direction, int Other)> _forbidden = new();

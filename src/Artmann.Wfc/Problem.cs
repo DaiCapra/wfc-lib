@@ -4,12 +4,12 @@ namespace Artmann.Wfc;
 /// One thing to fill: a model on a topology, with what is already known about its cells. The model takes no more tiles
 /// once it has a problem.
 /// </summary>
-public sealed class WfcProblem
+public sealed class Problem
 {
     // A bit per tile a cell may still hold, Words to a cell.
     private readonly ulong[] _possible;
 
-    public WfcProblem(WfcModel model, ITopology topology)
+    public Problem(Model model, ITopology topology)
     {
         if (topology.DirectionCount % 2 != 0)
         {
@@ -30,7 +30,7 @@ public sealed class WfcProblem
         }
     }
 
-    public WfcModel Model { get; }
+    public Model Model { get; }
     public ITopology Topology { get; }
 
     internal int TileCount { get; }
