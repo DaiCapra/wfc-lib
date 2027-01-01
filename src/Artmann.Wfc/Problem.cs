@@ -19,13 +19,13 @@ public sealed class Problem
         Model = model;
         Topology = topology;
         TileCount = model.TileCount;
-        Words = Math.Max(1, (TileCount + 63) / 64);
+        Words = Math.Max(1, Bits.WordsFor(TileCount));
         _possible = new ulong[checked(topology.CellCount * Words)];
         for (var tile = 0; tile < TileCount; tile++)
         {
             for (var cell = 0; cell < topology.CellCount; cell++)
             {
-                _possible[cell * Words + tile / 64] |= 1UL << tile;
+                Bits.Add(Of(cell), tile);
             }
         }
     }
@@ -57,7 +57,7 @@ public sealed class Problem
     public void Ban(int cell, int tile)
     {
         Check(cell, tile);
-        _possible[cell * Words + tile / 64] &= ~(1UL << tile);
+        Bits.Remove(Of(cell), tile);
     }
 
     internal ulong[] CopyDomains() => (ulong[])_possible.Clone();
@@ -75,6 +75,8 @@ public sealed class Problem
             throw new InvalidOperationException("The model has a rule for a direction the topology lacks.");
         }
     }
+
+    private Span<ulong> Of(int cell) => _possible.AsSpan(cell * Words, Words);
 
     private void Check(int cell, int tile)
     {

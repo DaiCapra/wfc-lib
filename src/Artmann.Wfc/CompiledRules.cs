@@ -20,7 +20,7 @@ internal sealed class CompiledRules
                 {
                     if (model.Allows(tile, direction, other))
                     {
-                        Allowed[Offset(direction, tile) + other / 64] |= 1UL << other;
+                        Bits.Add(Allowed.AsSpan(Offset(direction, tile), Words), other);
                     }
                 }
             }
